@@ -140,6 +140,41 @@ Unsupported interactions return a normalized capability error before provider
 dispatch. Do not infer native support from the existence of a public function.
 The selected `ACPAgentSpec.capabilities` value is authoritative.
 
+### Claude session options and permission mode
+
+Claude accepts three optional `provider_options` on both new and loaded sessions:
+
+```elixir
+{:ok, id} =
+  Jido.Harness.Session.start(:claude, %{
+    provider_session_id: saved_id,
+    mcp_config: servers,
+    provider_options: %{
+      strict_mcp_config: true,
+      setting_sources: [],
+      allow_dangerously_skip_permissions: false
+    }
+  })
+```
+
+Omit `provider_session_id` for a new session. The flags are booleans;
+`setting_sources` is a list of `"user"`, `"project"` or `"local"` strings.
+Only supplied options go into `_meta.claudeCode.options`. The agent must
+support this extension. Session success does not confirm MCP connectivity.
+
+A resumed session can restore a different permission mode. After session
+startup, callers requiring a particular mode should check the effective
+value before sending input:
+
+```elixir
+{:ok, "default"} = Jido.Harness.Session.set_permission_mode(id, "default")
+```
+
+This uses `session/set_config_option` with `configId: "mode"`. It returns
+`{:ok, effective_mode}` even if the agent chose a different mode, or an
+error if the agent failed or did not confirm a mode. It does not control
+the mode at process launch.
+
 ### Steer an active turn
 
 `steer/3` adds input to the turn that is running instead of queueing a new

@@ -1,6 +1,8 @@
 defmodule Jido.Harness.ACPSessionTest do
   use ExUnit.Case, async: false
 
+  alias Jido.Harness.Session
+
   defmodule NonACPAdapter do
     @behaviour Jido.Harness.Adapter
 
@@ -128,6 +130,114 @@ defmodule Jido.Harness.ACPSessionTest do
 
     assert {:ok, %{status: :completed, text: "fixture-ok"}} =
              Jido.Harness.Session.await(session_id, turn_id, 2_000)
+  end
+
+  test "Claude sends only admitted SDK options alongside selected MCP servers on new and load", %{journal_dir: dir} do
+    server = %{
+      "type" => "http",
+      "name" => "selected",
+      "url" => "http://localhost/mcp",
+      "headers" => [%{"name" => "Authorization", "value" => "Bearer fixture-secret"}]
+    }
+
+    for {method, token} <- [{"session/new", nil}, {"session/load", "saved"}] do
+      log = Path.join(dir, Path.basename(method))
+
+      assert {:ok, id} =
+               Session.start(:claude,
+                 provider_session_id: token,
+                 env: %{"HARNESS_FIXTURE_OPEN_LOG" => log},
+                 mcp_config: [server],
+                 metadata: %{"private" => "not-for-acp"},
+                 provider_options: %{
+                   "setting_sources" => [],
+                   strict_mcp_config: true,
+                   allow_dangerously_skip_permissions: false
+                 }
+               )
+
+      assert {:ok, _} = await_ready(id)
+      assert %{"method" => ^method, "params" => params} = Jason.decode!(File.read!(log))
+      assert params["sessionId"] == token
+      assert params["mcpServers"] == [server]
+
+      assert params["_meta"] == %{
+               "claudeCode" => %{
+                 "options" => %{
+                   "strictMcpConfig" => true,
+                   "settingSources" => [],
+                   "allowDangerouslySkipPermissions" => false
+                 }
+               }
+             }
+
+      assert {:ok, events} = Session.replay(id)
+      refute inspect(events) =~ "fixture-secret"
+      assert :ok = Session.close(id)
+    end
+  end
+
+  test "Claude omits session metadata without opt-in", %{journal_dir: dir} do
+    log = Path.join(dir, "open")
+    assert {:ok, id} = Session.start(:claude, env: %{"HARNESS_FIXTURE_OPEN_LOG" => log})
+    assert {:ok, _} = await_ready(id)
+    refute Map.has_key?(Jason.decode!(File.read!(log))["params"], "_meta")
+  end
+
+  test "Claude rejects unknown, ambiguous and malformed SDK options before opening" do
+    for options <- [
+          %{hooks: %{}},
+          %{env: %{}},
+          %{executable: "other"},
+          %{setting_sources: ["managed"]},
+          %{setting_sources: "user"},
+          %{strict_mcp_config: 1},
+          %{allow_dangerously_skip_permissions: "false"},
+          %{"strict_mcp_config" => true, strict_mcp_config: false}
+        ] do
+      assert {:error, %Jido.Harness.Error{}} = Session.start(:claude, provider_options: options)
+    end
+  end
+
+  test "Claude reports the effective mode from the resumed session's configuration response", %{journal_dir: dir} do
+    for effective <- ["default", "acceptEdits"] do
+      log = Path.join(dir, effective)
+      options = [%{id: "model", currentValue: "other"}, %{id: "mode", currentValue: effective}]
+
+      assert {:ok, id} =
+               Session.start(:claude,
+                 provider_session_id: "saved",
+                 env: %{
+                   "HARNESS_FIXTURE_CONFIGURATION_LOG" => log,
+                   "HARNESS_FIXTURE_MODE_RESULT" => Jason.encode!(%{configOptions: options})
+                 }
+               )
+
+      assert {:ok, _} = await_ready(id)
+      assert {:ok, ^effective} = Session.set_permission_mode(id, "default")
+
+      assert %{
+               "method" => "session/set_config_option",
+               "params" => %{"sessionId" => "saved", "configId" => "mode", "value" => "default"}
+             } = Jason.decode!(File.read!(log))
+
+      assert :ok = Session.close(id)
+    end
+  end
+
+  test "Claude never treats missing confirmation or unsupported config options as mode success" do
+    for result <- [%{}, %{configOptions: [%{id: "mode"}]}, %{configOptions: [%{id: "model", currentValue: "default"}]}] do
+      assert {:ok, id} = Session.start(:claude, env: %{"HARNESS_FIXTURE_MODE_RESULT" => Jason.encode!(result)})
+      assert {:error, :unconfirmed_permission_mode} = Session.set_permission_mode(id, "default")
+      assert :ok = Session.close(id)
+    end
+
+    assert {:ok, id} = Session.start(:claude, env: %{"HARNESS_FIXTURE_CONFIGURATION_PROTOCOL" => "legacy"})
+    assert {:error, %{"code" => -32601}} = Session.set_permission_mode(id, "default")
+    assert {:error, %Jido.Harness.Error{}} = Session.set_permission_mode(id, "")
+
+    assert {:ok, other} = Session.start(:kimi)
+    assert {:error, %Jido.Harness.Error{}} = Session.set_permission_mode(other, "default")
   end
 
   test "ACP forks an existing provider session into a new one through Arbor ACP" do

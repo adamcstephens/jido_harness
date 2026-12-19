@@ -64,6 +64,9 @@ defmodule Jido.Harness.SessionAdapters.ACP do
   def respond_elicitation(handle, request_id, response),
     do: Jido.Harness.SessionAdapter.call(handle, {:respond_elicitation, request_id, response})
 
+  def set_permission_mode(handle, mode),
+    do: Jido.Harness.SessionAdapter.call(handle, {:set_permission_mode, mode})
+
   @impl true
   def configure(handle, changes),
     do: Jido.Harness.SessionAdapter.call(handle, {:configure, changes})

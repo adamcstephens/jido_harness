@@ -2,7 +2,14 @@ defmodule Jido.Harness.Adapters.Claude do
   @moduledoc "Claude Code provider profile using claude-agent-acp."
   @behaviour Jido.Harness.Adapter
 
-  alias Jido.Harness.{AdapterSpec, Adapters.Helpers, Capabilities}
+  alias Jido.Harness.{AdapterSpec, Adapters.Helpers, Capabilities, Error, SessionRequest}
+
+  @session_keys %{
+    strict_mcp_config: "strictMcpConfig",
+    setting_sources: "settingSources",
+    allow_dangerously_skip_permissions: "allowDangerouslySkipPermissions"
+  }
+  @session_options Map.keys(@session_keys)
 
   @impl true
   def spec do
@@ -26,6 +33,7 @@ defmodule Jido.Harness.Adapters.Claude do
           "@agentclientprotocol/claude-agent-acp@0.70.0",
           %{
             capabilities: %{load_session: true, multimodal: true, dynamic_model: true, usage: true},
+            session_provider_options: @session_options,
             turn_options: [:attachments, :content],
             configuration_options: [:model]
           }
@@ -33,6 +41,41 @@ defmodule Jido.Harness.Adapters.Claude do
       normalized_options: [:model, :provider_session_id, :mcp_config, :attachments],
       install: %{npm: "@anthropic-ai/claude-code"}
     }
+  end
+
+  @impl Jido.Harness.Adapter
+  def acp_validate_request(%SessionRequest{} = request) do
+    options = Helpers.provider_options(request.provider_options, @session_options)
+
+    cond do
+      map_size(options) != map_size(request.provider_options) ->
+        {:error, Error.validation("duplicate Claude session option", provider: :claude)}
+
+      invalid = Enum.find(options, fn {key, value} -> not valid_option?(key, value) end) ->
+        {:error,
+         Error.validation("invalid Claude session option", provider: :claude, details: %{key: elem(invalid, 0)})}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp valid_option?(:setting_sources, sources) do
+    is_list(sources) and Enum.all?(sources, &(&1 in ["user", "project", "local"]))
+  end
+
+  defp valid_option?(_key, value), do: is_boolean(value)
+
+  @impl Jido.Harness.Adapter
+  def acp_session_meta(%SessionRequest{provider_options: options}) when map_size(options) == 0, do: nil
+
+  def acp_session_meta(%SessionRequest{} = request) do
+    options =
+      request.provider_options
+      |> Helpers.provider_options(@session_options)
+      |> Map.new(fn {key, value} -> {Map.fetch!(@session_keys, key), value} end)
+
+    %{"claudeCode" => %{"options" => options}}
   end
 
   @impl true

@@ -111,6 +111,17 @@ defmodule Jido.Harness.Session do
   @spec configure(String.t(), map()) :: :ok | {:error, term()}
   def configure(session_id, changes), do: SessionManager.configure(session_id, changes)
 
+  @doc """
+  Sets a Claude session's permission mode and returns `{:ok, effective_mode}`
+  from the ACP configuration response. The effective mode can differ from the
+  requested mode. Missing confirmation returns `{:error, :unconfirmed_permission_mode}`.
+  """
+  def set_permission_mode(session_id, mode) when is_binary(mode) and mode != "",
+    do: SessionManager.set_permission_mode(session_id, mode)
+
+  def set_permission_mode(_session_id, _mode),
+    do: {:error, Error.validation("permission mode must be a non-empty string")}
+
   @doc "Gracefully closes a session."
   @spec close(String.t()) :: :ok | {:error, term()}
   def close(session_id), do: SessionManager.close(session_id)

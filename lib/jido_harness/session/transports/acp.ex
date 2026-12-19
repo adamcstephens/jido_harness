@@ -156,6 +156,11 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
     end
   end
 
+  def handle_call({:set_permission_mode, mode}, _from, state) do
+    result = Client.set_config_option(state.client, state.provider_session_id, "mode", mode)
+    {:reply, effective_permission_mode(result), state}
+  end
+
   def handle_call({:configure, changes}, _from, state) do
     changes = configuration_changes(changes, state.context.adapter)
 
@@ -426,7 +431,7 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
   defp initialize_session(client, request, state) do
     with :ok <- validate_provider_capabilities(client, request, state.context.adapter),
          :ok <- authenticate(client, state.context.acp_agent),
-         {:ok, result} <- open_session(client, request),
+         {:ok, result} <- open_session(client, request, state.context.adapter),
          {:ok, provider_session_id} <- provider_session_id(result, request),
          :ok <- record_session_configuration(state, provider_session_id, result),
          :ok <- apply_initial_configuration(client, provider_session_id, request, state.context) do
@@ -478,8 +483,10 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
     :ok
   end
 
-  defp open_session(client, request) do
+  defp open_session(client, request, adapter) do
     options = [mcp_servers: mcp_servers(request.mcp_config)]
+    meta = if function_exported?(adapter, :acp_session_meta, 1), do: adapter.acp_session_meta(request)
+    options = if meta, do: Keyword.put(options, :meta, meta), else: options
 
     cond do
       is_binary(request.fork_session_id) ->
@@ -871,6 +878,17 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
         continue_configuration(result)
     end)
   end
+
+  defp effective_permission_mode({:error, reason}), do: {:error, reason}
+
+  defp effective_permission_mode({:ok, %{"configOptions" => options}}) when is_list(options) do
+    case Enum.filter(options, &match?(%{"id" => "mode"}, &1)) do
+      [%{"currentValue" => value}] when is_binary(value) and value != "" -> {:ok, value}
+      _ -> {:error, :unconfirmed_permission_mode}
+    end
+  end
+
+  defp effective_permission_mode({:ok, _result}), do: {:error, :unconfirmed_permission_mode}
 
   defp set_model(client, provider_session_id, model) do
     case Client.set_config_option(client, provider_session_id, "model", model) do

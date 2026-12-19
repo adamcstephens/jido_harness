@@ -105,6 +105,10 @@ for line in sys.stdin:
     method = message.get("method")
     request_id = message.get("id")
 
+    if method in ["session/new", "session/load"] and "HARNESS_FIXTURE_OPEN_LOG" in os.environ:
+        with open(os.environ["HARNESS_FIXTURE_OPEN_LOG"], "w") as record:
+            json.dump(message, record)
+
     if method == "initialize":
         time.sleep(float(os.environ.get("HARNESS_FIXTURE_INITIALIZE_DELAY", "0")))
         initialize_params = message.get("params", {})
@@ -292,8 +296,11 @@ for line in sys.stdin:
                     "options": [{"value": "fixture-effective-model", "name": "Fixture model"}],
                 }]},
             }})
-        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         params = message.get("params", {})
+        result = {}
+        if method == "session/set_config_option" and params.get("configId") == "mode":
+            result = json.loads(os.environ.get("HARNESS_FIXTURE_MODE_RESULT", "{}"))
+        send({"jsonrpc": "2.0", "id": request_id, "result": result})
         model = params.get("modelId") or (params.get("value") if params.get("configId") == "model" else None)
         if model == "exit-with-pending-form":
             sys.exit(1)

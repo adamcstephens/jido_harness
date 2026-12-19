@@ -95,6 +95,8 @@ defmodule Jido.Harness.SessionManager do
   def respond_elicitation(id, request_id, response), do: call(id, {:respond_elicitation, request_id, response})
   @doc "Forwards provider configuration changes to the session worker."
   def configure(id, changes), do: call(id, {:configure, changes})
+  @doc "Requests a permission mode change with effective mode readback."
+  def set_permission_mode(id, mode), do: call(id, {:set_permission_mode, mode})
   @doc "Requests graceful session closure."
   def close(id), do: call(id, :close)
   @doc "Requests forced session cancellation."

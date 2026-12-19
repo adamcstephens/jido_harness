@@ -258,6 +258,16 @@ defmodule Jido.Harness.SessionWorker do
   def handle_call({:respond_elicitation, request_id, response}, _from, state),
     do: {:reply, ACP.respond_elicitation(state.handle, request_id, response), state}
 
+  def handle_call({:set_permission_mode, _mode}, _from, %{status: status} = state)
+      when status in [:closed, :failed, :cancelled],
+      do: {:reply, {:error, :closed}, state}
+
+  def handle_call({:set_permission_mode, mode}, _from, %{adapter: Jido.Harness.Adapters.Claude} = state),
+    do: {:reply, ACP.set_permission_mode(state.handle, mode), state}
+
+  def handle_call({:set_permission_mode, _mode}, _from, state),
+    do: {:reply, {:error, RequestValidator.unsupported(state, :permission_mode)}, state}
+
   def handle_call({:configure, changes}, _from, state) when is_map(changes) do
     with {:ok, changes} <- RequestValidator.normalize_configuration(changes),
          {:ok, request} <- RequestValidator.validate_configuration(state, changes),
