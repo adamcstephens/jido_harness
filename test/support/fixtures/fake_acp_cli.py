@@ -71,7 +71,10 @@ def complete_prompt(request_id, text="fixture-ok", stop_reason="end_turn"):
             },
         }
     )
-    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": stop_reason}})
+    result = {"stopReason": stop_reason}
+    if "HARNESS_FIXTURE_PROMPT_USAGE" in os.environ:
+        result["usage"] = json.loads(os.environ["HARNESS_FIXTURE_PROMPT_USAGE"])
+    send({"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
 def request_permission(only_persistent=False):
@@ -234,6 +237,8 @@ for line in sys.stdin:
                     "error": {"code": -32000, "message": "fixture terminal failure"},
                 }
             )
+        elif text == "cancelled response":
+            complete_prompt(request_id, text="", stop_reason="cancelled")
         elif text == "large":
             complete_prompt(request_id, text="0123456789" * 1000)
         elif "approval" in text:

@@ -43,6 +43,11 @@ Exactly one session-terminal event is emitted for every terminal session.
 
 Every accepted turn receives exactly one turn-terminal event.
 
+When an ACP `session/prompt` response includes `usage`, the `:turn_completed`
+or `:turn_interrupted` payload includes it unchanged under the string key
+`"usage"`, alongside `"stop_reason"`. If the response omits `usage`, so does
+the event. ACP `usage_update` notifications still produce separate `:usage` events.
+
 ## Provider output
 
 | Event | Meaning |

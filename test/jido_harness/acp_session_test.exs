@@ -473,6 +473,30 @@ defmodule Jido.Harness.ACPSessionTest do
              })
   end
 
+  @prompt_usage %{"inputTokens" => 13, "outputTokens" => 0, "providerDetails" => %{"cached" => 7}}
+
+  test "ACP completed turn includes prompt response usage" do
+    env = %{"HARNESS_FIXTURE_PROMPT_USAGE" => Jason.encode!(@prompt_usage)}
+    assert {:ok, session_id} = Session.start(:kimi, %{env: env})
+    assert {:ok, _info} = await_ready(session_id)
+    assert {:ok, turn_id} = Session.send_message(session_id, "fixture")
+    assert {:ok, %{status: :completed, events: events}} = Session.await(session_id, turn_id, 2_000)
+
+    assert Enum.find(events, &(&1.type == :turn_completed)).payload ==
+             %{"stop_reason" => "end_turn", "usage" => @prompt_usage}
+  end
+
+  test "ACP cancelled turn includes prompt response usage" do
+    env = %{"HARNESS_FIXTURE_PROMPT_USAGE" => Jason.encode!(@prompt_usage)}
+    assert {:ok, session_id} = Session.start(:kimi, %{env: env})
+    assert {:ok, _info} = await_ready(session_id)
+    assert {:ok, turn_id} = Session.send_message(session_id, "cancelled response")
+    assert {:ok, %{status: :interrupted, events: events}} = Session.await(session_id, turn_id, 2_000)
+
+    assert Enum.find(events, &(&1.type == :turn_interrupted)).payload ==
+             %{"stop_reason" => "cancelled", "usage" => @prompt_usage}
+  end
+
   test "turn completion waits for queued Arbor ACP update callbacks" do
     assert {:ok, session_id} = Jido.Harness.Session.start(:kimi, %{})
     assert {:ok, _info} = await_ready(session_id)
@@ -499,6 +523,7 @@ defmodule Jido.Harness.ACPSessionTest do
     assert result.status == :completed
     assert result.text == "fixture-ok"
     assert result.usage == %{"size" => 10, "used" => 3}
+    assert Enum.find(result.events, &(&1.type == :turn_completed)).payload == %{"stop_reason" => "end_turn"}
   end
 
   test "ACP translates permission requests and rejects stale responses" do
