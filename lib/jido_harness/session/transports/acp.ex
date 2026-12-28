@@ -788,10 +788,15 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
     executable = request.acp_path || config_value(context.config, :acp_path) || acp_agent.executable
 
     with {:ok, env} <- session_env(request, context) do
+      args =
+        if function_exported?(context.adapter, :acp_session_args, 1),
+          do: context.adapter.acp_session_args(request),
+          else: []
+
       {:ok,
        %{
          executable: executable,
-         argv: acp_agent.argv,
+         argv: acp_agent.argv ++ args,
          cwd: request.cwd,
          env: env,
          env_mode: request.env_mode,

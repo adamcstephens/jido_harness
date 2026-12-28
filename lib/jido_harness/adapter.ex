@@ -17,6 +17,7 @@ defmodule Jido.Harness.Adapter do
   @callback install(map(), keyword()) :: {:ok, map()} | {:error, term()}
   @callback acp_env(SessionRequest.t(), map()) :: {:ok, map()} | {:error, term()}
 
+  @callback acp_session_args(SessionRequest.t()) :: [String.t()]
   @callback acp_session_meta(SessionRequest.t()) :: map() | nil
   @callback acp_configuration(map()) :: map()
   @callback acp_validate_request(SessionRequest.t()) :: :ok | {:error, term()}
@@ -24,6 +25,7 @@ defmodule Jido.Harness.Adapter do
 
   @optional_callbacks install: 2,
                       acp_env: 2,
+                      acp_session_args: 1,
                       acp_session_meta: 1,
                       acp_validate_request: 1,
                       acp_validate_capabilities: 2,

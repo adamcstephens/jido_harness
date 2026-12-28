@@ -184,6 +184,36 @@ defmodule Jido.Harness.ACPSessionTest do
     refute Map.has_key?(Jason.decode!(File.read!(log))["params"], "_meta")
   end
 
+  test "Claude appends to its built-in prompt on new and load, with or without SDK options", %{journal_dir: dir} do
+    prompt = "Use the reviewer role.\nKeep output terse."
+    system_prompt = %{"type" => "preset", "preset" => "claude_code", "append" => prompt}
+    log = Path.join(dir, "append.json")
+
+    for {options, expected_meta} <- [
+          {%{}, %{"systemPrompt" => system_prompt}},
+          {%{strict_mcp_config: true},
+           %{
+             "systemPrompt" => system_prompt,
+             "claudeCode" => %{"options" => %{"strictMcpConfig" => true}}
+           }}
+        ],
+        {method, token} <- [{"session/new", nil}, {"session/load", "saved"}] do
+      assert {:ok, id} =
+               Session.start(:claude,
+                 append_system_prompt: prompt,
+                 provider_session_id: token,
+                 provider_options: options,
+                 env: %{"HARNESS_FIXTURE_OPEN_LOG" => log}
+               )
+
+      assert {:ok, _} = await_ready(id)
+      assert %{"method" => ^method, "argv" => [], "params" => params} = Jason.decode!(File.read!(log))
+      assert params["sessionId"] == token
+      assert params["_meta"] == expected_meta
+      assert :ok = Session.close(id)
+    end
+  end
+
   test "Claude rejects unknown, ambiguous and malformed SDK options before opening" do
     for options <- [
           %{hooks: %{}},
