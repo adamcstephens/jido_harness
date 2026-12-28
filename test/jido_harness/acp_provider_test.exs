@@ -132,6 +132,48 @@ defmodule Jido.Harness.ACPProviderTest do
     end
   end
 
+  @tag :tmp_dir
+  test "OMP forwards caller-owned prompt paths unchanged on new and load", %{tmp_dir: cwd} do
+    log = Path.join(cwd, "open.json")
+    path = "caller prompt.md"
+
+    for {key, method, token} <- [
+          {:append_system_prompt_file, "session/new", nil},
+          {"append_system_prompt_file", "session/load", "saved"}
+        ] do
+      assert {:ok, session} =
+               Jido.Harness.Session.start(:omp,
+                 cwd: cwd,
+                 provider_session_id: token,
+                 provider_options: %{key => path},
+                 env: %{"HARNESS_FIXTURE_OPEN_LOG" => log}
+               )
+
+      assert {:ok, _} = await_ready(session)
+
+      assert %{"method" => ^method, "argv" => ["acp", "--append-system-prompt", ^path], "params" => params} =
+               Jason.decode!(File.read!(log))
+
+      assert params["sessionId"] == token
+      assert :ok = Jido.Harness.Session.close(session)
+      refute File.exists?(Path.join(cwd, path))
+    end
+  end
+
+  test "OMP rejects conflicting and malformed append prompt file options" do
+    assert {:error,
+            %Jido.Harness.Error{message: "append_system_prompt and append_system_prompt_file are mutually exclusive"}} =
+             Jido.Harness.Session.start(:omp,
+               append_system_prompt: "literal",
+               provider_options: %{append_system_prompt_file: "prompt.md"}
+             )
+
+    for path <- [nil, 42, "", "bad\0path"] do
+      assert {:error, %Jido.Harness.Error{message: "append_system_prompt_file must be a non-empty path without NUL"}} =
+               Jido.Harness.Session.start(:omp, provider_options: %{append_system_prompt_file: path})
+    end
+  end
+
   test "OMP rejects NUL before starting the ACP process" do
     assert {:error, %Jido.Harness.Error{message: "append_system_prompt cannot contain NUL"}} =
              Jido.Harness.Session.start(:omp, append_system_prompt: "before\0after")

@@ -1,10 +1,16 @@
 defmodule Jido.Harness.Adapters.Omp do
-  @moduledoc "Oh My Pi provider profile using its native ACP mode and existing local credentials."
+  @moduledoc """
+  Oh My Pi provider profile using its native ACP mode and existing local credentials.
+
+  Set `provider_options: %{append_system_prompt_file: path}` to let OMP read a
+  caller-owned prompt file. This cannot be combined with `append_system_prompt`.
+  """
   @behaviour Jido.Harness.Adapter
 
   alias Jido.Harness.{AdapterSpec, Adapters.Helpers, Capabilities, Error, SessionRequest}
 
   @install_url "https://omp.sh/install"
+  @session_options [:append_system_prompt_file]
 
   @auth_envs [
     "AIAND_API_KEY",
@@ -109,6 +115,7 @@ defmodule Jido.Harness.Adapters.Omp do
             dynamic_configuration: true
           },
           session_options: [:provider_session_id, :mcp_config, :append_system_prompt],
+          session_provider_options: @session_options,
           configuration_options: [:model, :reasoning_effort],
           turn_options: [:attachments, :content]
         }),
@@ -128,16 +135,36 @@ defmodule Jido.Harness.Adapters.Omp do
   @impl Jido.Harness.Adapter
   def acp_validate_request(%SessionRequest{} = request) do
     prompt = request.append_system_prompt
+    options = Helpers.provider_options(request.provider_options, @session_options)
 
-    if prompt && String.contains?(prompt, <<0>>) do
-      {:error, Error.validation("append_system_prompt cannot contain NUL", provider: :omp)}
-    else
-      :ok
+    cond do
+      map_size(options) != map_size(request.provider_options) ->
+        {:error, Error.validation("duplicate OMP session option", provider: :omp)}
+
+      Map.has_key?(options, :append_system_prompt_file) and not is_nil(prompt) ->
+        {:error,
+         Error.validation("append_system_prompt and append_system_prompt_file are mutually exclusive", provider: :omp)}
+
+      Map.has_key?(options, :append_system_prompt_file) and not valid_prompt_file?(options.append_system_prompt_file) ->
+        {:error, Error.validation("append_system_prompt_file must be a non-empty path without NUL", provider: :omp)}
+
+      prompt && String.contains?(prompt, <<0>>) ->
+        {:error, Error.validation("append_system_prompt cannot contain NUL", provider: :omp)}
+
+      true ->
+        :ok
     end
   end
 
+  defp valid_prompt_file?(path), do: is_binary(path) and path != "" and not String.contains?(path, <<0>>)
+
   @impl Jido.Harness.Adapter
-  def acp_session_args(%SessionRequest{append_system_prompt: nil}), do: []
+  def acp_session_args(%SessionRequest{append_system_prompt: nil} = request) do
+    case Helpers.provider_options(request.provider_options, @session_options) do
+      %{append_system_prompt_file: path} -> ["--append-system-prompt", path]
+      _ -> []
+    end
+  end
 
   def acp_session_args(%SessionRequest{} = request) do
     # OMP treats single-line values as potential file paths.
