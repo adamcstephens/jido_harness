@@ -112,9 +112,9 @@ defmodule Jido.Harness.SessionManagerTest do
 
     assert {:error,
             %Jido.Harness.Error{
-              provider: :claude,
+              provider: :gemini,
               details: %{field: :reasoning_effort}
-            }} = Jido.Harness.Session.start(:claude, %{reasoning_effort: :xhigh})
+            }} = Jido.Harness.Session.start(:gemini, %{reasoning_effort: :xhigh})
   end
 
   test "rejects unsupported rich turn inputs before provider dispatch" do

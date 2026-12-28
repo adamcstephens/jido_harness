@@ -175,6 +175,17 @@ This uses `session/set_config_option` with `configId: "mode"`. It returns
 error if the agent failed or did not confirm a mode. It does not control
 the mode at process launch.
 
+### Claude reasoning effort
+
+`configure(id, %{reasoning_effort: effort})` sets Claude's `effort` option to
+`:low`, `:medium`, `:high`, `:xhigh` or `:max`; the current model decides which
+of these it accepts. `:auto` selects Claude's own default.
+
+When an ACP agent answers a `configure/2` request with its resulting options,
+the session journal records them as a `:provider_event` with kind
+`"acp_configuration_response"`. A model change can also change the effort, so
+read both from that event.
+
 ### Steer an active turn
 
 `steer/3` adds input to the turn that is running instead of queueing a new

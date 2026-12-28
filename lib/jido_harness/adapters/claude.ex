@@ -32,13 +32,20 @@ defmodule Jido.Harness.Adapters.Claude do
           "claude-agent-acp",
           "@agentclientprotocol/claude-agent-acp@0.70.0",
           %{
-            capabilities: %{load_session: true, multimodal: true, dynamic_model: true, usage: true},
+            capabilities: %{
+              load_session: true,
+              multimodal: true,
+              dynamic_model: true,
+              dynamic_configuration: true,
+              usage: true
+            },
             session_provider_options: @session_options,
             turn_options: [:attachments, :content],
-            configuration_options: [:model]
+            configuration_options: [:model, :reasoning_effort]
           }
         ),
-      normalized_options: [:model, :provider_session_id, :mcp_config, :attachments],
+      normalized_options: [:model, :provider_session_id, :mcp_config, :attachments, :reasoning_effort],
+      normalized_values: %{reasoning_effort: [nil, :auto, :low, :medium, :high, :xhigh, :max]},
       install: %{npm: "@anthropic-ai/claude-code"}
     }
   end
@@ -76,6 +83,16 @@ defmodule Jido.Harness.Adapters.Claude do
       |> Map.new(fn {key, value} -> {Map.fetch!(@session_keys, key), value} end)
 
     %{"claudeCode" => %{"options" => options}}
+  end
+
+  @impl Jido.Harness.Adapter
+  def acp_configuration(changes) do
+    case Map.pop(changes, :reasoning_effort) do
+      {nil, changes} -> changes
+      # Claude's "default" row hands effort back to its own per-model settings.
+      {:auto, changes} -> Map.put(changes, :effort, "default")
+      {effort, changes} -> Map.put(changes, :effort, effort)
+    end
   end
 
   @impl true

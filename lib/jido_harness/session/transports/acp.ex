@@ -164,7 +164,9 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
   def handle_call({:configure, changes}, _from, state) do
     changes = configuration_changes(changes, state.context.adapter)
 
-    case apply_configuration(state.client, state.provider_session_id, changes) do
+    report = &record_configuration_response(state, &1)
+
+    case apply_configuration(state.client, state.provider_session_id, changes, report) do
       :ok -> {:reply, :ok, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
@@ -434,7 +436,7 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
          {:ok, result} <- open_session(client, request, state.context.adapter),
          {:ok, provider_session_id} <- provider_session_id(result, request),
          :ok <- record_session_configuration(state, provider_session_id, result),
-         :ok <- apply_initial_configuration(client, provider_session_id, request, state.context) do
+         :ok <- apply_initial_configuration(client, provider_session_id, request, state) do
       {:reply, {:ok, provider_session_id}, %{state | client: client, provider_session_id: provider_session_id}}
     else
       {:error, reason} ->
@@ -482,6 +484,16 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
 
     :ok
   end
+
+  # Agents need not repeat a requested change as a `config_option_update`.
+  defp record_configuration_response(state, %{"configOptions" => options}) when is_list(options) do
+    emit(state, :provider_event, %{
+      "kind" => "acp_configuration_response",
+      "configuration" => %{"configOptions" => options}
+    })
+  end
+
+  defp record_configuration_response(_state, _result), do: :ok
 
   defp open_session(client, request, adapter) do
     options = [mcp_servers: mcp_servers(request.mcp_config)]
@@ -849,7 +861,7 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
     min(timeout + @protocol_timeout_margin, @maximum_protocol_timeout)
   end
 
-  defp apply_initial_configuration(client, provider_session_id, request, context) do
+  defp apply_initial_configuration(client, provider_session_id, request, %{context: context} = state) do
     changes =
       context.acp_agent.configuration_options
       |> Enum.reduce(%{}, fn field, changes ->
@@ -859,23 +871,24 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
         end
       end)
 
-    apply_configuration(client, provider_session_id, configuration_changes(changes, context.adapter))
+    report = &record_configuration_response(%{state | provider_session_id: provider_session_id}, &1)
+    apply_configuration(client, provider_session_id, configuration_changes(changes, context.adapter), report)
   end
 
   defp configuration_changes(changes, adapter) do
     if function_exported?(adapter, :acp_configuration, 1), do: adapter.acp_configuration(changes), else: changes
   end
 
-  defp apply_configuration(_client, _provider_session_id, changes) when changes == %{}, do: :ok
+  defp apply_configuration(_client, _provider_session_id, changes, _report) when changes == %{}, do: :ok
 
-  defp apply_configuration(client, provider_session_id, changes) do
+  defp apply_configuration(client, provider_session_id, changes, report) do
     Enum.reduce_while(changes, :ok, fn
       {:model, model}, :ok ->
-        continue_configuration(set_model(client, provider_session_id, model))
+        continue_configuration(set_model(client, provider_session_id, model), report)
 
       {field, value}, :ok ->
         result = Client.set_config_option(client, provider_session_id, Atom.to_string(field), config_value(value))
-        continue_configuration(result)
+        continue_configuration(result, report)
     end)
   end
 
@@ -897,8 +910,12 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
     end
   end
 
-  defp continue_configuration({:ok, _result}), do: {:cont, :ok}
-  defp continue_configuration({:error, reason}), do: {:halt, {:error, reason}}
+  defp continue_configuration({:ok, result}, report) do
+    report.(result)
+    {:cont, :ok}
+  end
+
+  defp continue_configuration({:error, reason}, _report), do: {:halt, {:error, reason}}
   defp config_value(value) when is_atom(value), do: Atom.to_string(value)
   defp config_value(value), do: value
 

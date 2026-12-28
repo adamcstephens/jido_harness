@@ -300,6 +300,8 @@ for line in sys.stdin:
         result = {}
         if method == "session/set_config_option" and params.get("configId") == "mode":
             result = json.loads(os.environ.get("HARNESS_FIXTURE_MODE_RESULT", "{}"))
+        elif method == "session/set_config_option":
+            result = json.loads(os.environ.get("HARNESS_FIXTURE_CONFIGURATION_RESULT", "{}"))
         send({"jsonrpc": "2.0", "id": request_id, "result": result})
         model = params.get("modelId") or (params.get("value") if params.get("configId") == "model" else None)
         if model == "exit-with-pending-form":

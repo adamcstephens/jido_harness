@@ -240,6 +240,40 @@ defmodule Jido.Harness.ACPSessionTest do
     assert {:error, %Jido.Harness.Error{}} = Session.set_permission_mode(other, "default")
   end
 
+  test "Claude sets effort and publishes the configuration its response reports", %{journal_dir: dir} do
+    log = Path.join(dir, "configuration")
+    options = [%{"id" => "effort", "category" => "thought_level", "currentValue" => "high"}]
+
+    assert {:ok, id} =
+             Session.start(:claude,
+               env: %{
+                 "HARNESS_FIXTURE_CONFIGURATION_LOG" => log,
+                 "HARNESS_FIXTURE_CONFIGURATION_RESULT" => Jason.encode!(%{configOptions: options})
+               }
+             )
+
+    assert {:ok, %{output_cursor: cursor}} = await_ready(id)
+
+    for effort <- [:high, :auto], do: assert(:ok = Session.configure(id, %{reasoning_effort: effort}))
+    assert {:error, %Jido.Harness.Error{}} = Session.configure(id, %{reasoning_effort: :off})
+
+    assert [{"effort", "high"}, {"effort", "default"}] =
+             log
+             |> File.stream!()
+             |> Enum.map(&Jason.decode!/1)
+             |> Enum.map(&{&1["params"]["configId"], &1["params"]["value"]})
+
+    assert eventually(fn ->
+             {:ok, events} = Session.replay(id)
+
+             reports =
+               Enum.filter(events, &(&1.payload["kind"] == "acp_configuration_response" and &1.sequence > cursor))
+
+             match?([_, _], reports) and
+               Enum.all?(reports, &(&1.payload["configuration"] == %{"configOptions" => options}))
+           end)
+  end
+
   test "ACP forks an existing provider session into a new one through Arbor ACP" do
     assert {:ok, session_id} =
              Jido.Harness.Session.start(:kimi, %{fork_session_id: "saved-provider-session"})
