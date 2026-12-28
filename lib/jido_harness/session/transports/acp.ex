@@ -522,8 +522,10 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
   end
 
   defp finish_prompt(state, turn_id, {:ok, result}) do
-    type = if result["stopReason"] == "cancelled", do: :turn_interrupted, else: :turn_completed
-    emit(state, type, %{"stop_reason" => result["stopReason"]}, turn_id: turn_id)
+    stop_reason = result["stopReason"]
+    type = if stop_reason == "cancelled", do: :turn_interrupted, else: :turn_completed
+    payload = result |> Map.take(["usage"]) |> Map.put("stop_reason", stop_reason)
+    emit(state, type, payload, turn_id: turn_id)
     state |> deny_pending_approvals() |> cancel_elicitations()
   end
 
