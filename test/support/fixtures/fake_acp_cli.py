@@ -107,7 +107,7 @@ for line in sys.stdin:
 
     if method in ["session/new", "session/load"] and "HARNESS_FIXTURE_OPEN_LOG" in os.environ:
         with open(os.environ["HARNESS_FIXTURE_OPEN_LOG"], "w") as record:
-            json.dump(message, record)
+            json.dump({**message, "argv": sys.argv[1:]}, record)
 
     if method == "initialize":
         time.sleep(float(os.environ.get("HARNESS_FIXTURE_INITIALIZE_DELAY", "0")))

@@ -99,6 +99,54 @@ defmodule Jido.Harness.ACPProviderTest do
     assert Enum.map(calls, & &1["params"]["value"]) == ["initial", "off", "max", "auto"]
   end
 
+  @tag :tmp_dir
+  test "OMP passes literal append text at launch on both new and loaded sessions", %{tmp_dir: cwd} do
+    log = Path.join(cwd, "open.json")
+    File.write!(Path.join(cwd, "profile.md"), "@private.md")
+
+    for {request, expected_args} <- [
+          {%{}, ["acp"]},
+          {%{"append_system_prompt" => "profile.md"}, ["acp", "--append-system-prompt", "\nprofile.md"]},
+          {%{append_system_prompt: "--other-flag"}, ["acp", "--append-system-prompt", "\n--other-flag"]},
+          {%{append_system_prompt: "@private.md\nContinue."},
+           ["acp", "--append-system-prompt", "\n@private.md\nContinue."]}
+        ] do
+      for {method, token} <- [{"session/new", nil}, {"session/load", "saved"}] do
+        request =
+          Map.merge(request, %{
+            cwd: cwd,
+            provider_session_id: token,
+            env: %{"HARNESS_FIXTURE_OPEN_LOG" => log}
+          })
+
+        assert {:ok, session} = Jido.Harness.Session.start(:omp, request)
+        assert {:ok, _} = await_ready(session)
+
+        assert %{"method" => ^method, "argv" => ^expected_args, "params" => params} =
+                 Jason.decode!(File.read!(log))
+
+        assert params["sessionId"] == token
+        refute Map.has_key?(params, "_meta")
+        assert :ok = Jido.Harness.Session.close(session)
+      end
+    end
+  end
+
+  test "OMP rejects NUL before starting the ACP process" do
+    assert {:error, %Jido.Harness.Error{message: "append_system_prompt cannot contain NUL"}} =
+             Jido.Harness.Session.start(:omp, append_system_prompt: "before\0after")
+  end
+
+  test "append is not a replacement prompt or an option for other providers" do
+    for provider <- [:omp, :claude] do
+      assert {:error, %Jido.Harness.Error{details: %{field: :system_prompt}}} =
+               Jido.Harness.Session.start(provider, system_prompt: "replacement")
+    end
+
+    assert {:error, %Jido.Harness.Error{details: %{field: :append_system_prompt}}} =
+             Jido.Harness.Session.start(:opencode, append_system_prompt: "unsupported")
+  end
+
   test "Codex isolation controls preserve writable finite runs" do
     cwd = Path.join(System.tmp_dir!(), "harness-isolation-#{System.unique_integer([:positive])}")
     File.mkdir_p!(cwd)

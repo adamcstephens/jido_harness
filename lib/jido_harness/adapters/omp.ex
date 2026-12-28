@@ -2,7 +2,7 @@ defmodule Jido.Harness.Adapters.Omp do
   @moduledoc "Oh My Pi provider profile using its native ACP mode and existing local credentials."
   @behaviour Jido.Harness.Adapter
 
-  alias Jido.Harness.{AdapterSpec, Adapters.Helpers, Capabilities}
+  alias Jido.Harness.{AdapterSpec, Adapters.Helpers, Capabilities, Error, SessionRequest}
 
   @install_url "https://omp.sh/install"
 
@@ -108,6 +108,7 @@ defmodule Jido.Harness.Adapters.Omp do
             dynamic_model: true,
             dynamic_configuration: true
           },
+          session_options: [:provider_session_id, :mcp_config, :append_system_prompt],
           configuration_options: [:model, :reasoning_effort],
           turn_options: [:attachments, :content]
         }),
@@ -123,6 +124,25 @@ defmodule Jido.Harness.Adapters.Omp do
 
   @impl Jido.Harness.Adapter
   def install(_config, options), do: Helpers.install_script(:omp, @install_url, options)
+
+  @impl Jido.Harness.Adapter
+  def acp_validate_request(%SessionRequest{} = request) do
+    prompt = request.append_system_prompt
+
+    if prompt && String.contains?(prompt, <<0>>) do
+      {:error, Error.validation("append_system_prompt cannot contain NUL", provider: :omp)}
+    else
+      :ok
+    end
+  end
+
+  @impl Jido.Harness.Adapter
+  def acp_session_args(%SessionRequest{append_system_prompt: nil}), do: []
+
+  def acp_session_args(%SessionRequest{} = request) do
+    # OMP treats single-line values as potential file paths.
+    ["--append-system-prompt", "\n" <> request.append_system_prompt]
+  end
 
   @impl Jido.Harness.Adapter
   def acp_configuration(changes) do

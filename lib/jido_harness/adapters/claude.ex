@@ -39,6 +39,7 @@ defmodule Jido.Harness.Adapters.Claude do
               dynamic_configuration: true,
               usage: true
             },
+            session_options: [:provider_session_id, :mcp_config, :append_system_prompt],
             session_provider_options: @session_options,
             turn_options: [:attachments, :content],
             configuration_options: [:model, :reasoning_effort]
@@ -74,15 +75,27 @@ defmodule Jido.Harness.Adapters.Claude do
   defp valid_option?(_key, value), do: is_boolean(value)
 
   @impl Jido.Harness.Adapter
-  def acp_session_meta(%SessionRequest{provider_options: options}) when map_size(options) == 0, do: nil
-
   def acp_session_meta(%SessionRequest{} = request) do
-    options =
-      request.provider_options
-      |> Helpers.provider_options(@session_options)
-      |> Map.new(fn {key, value} -> {Map.fetch!(@session_keys, key), value} end)
+    options = Helpers.provider_options(request.provider_options, @session_options)
 
-    %{"claudeCode" => %{"options" => options}}
+    meta =
+      if map_size(options) == 0 do
+        %{}
+      else
+        options = Map.new(options, fn {key, value} -> {Map.fetch!(@session_keys, key), value} end)
+        %{"claudeCode" => %{"options" => options}}
+      end
+
+    case request.append_system_prompt do
+      nil when map_size(meta) == 0 ->
+        nil
+
+      nil ->
+        meta
+
+      prompt ->
+        Map.put(meta, "systemPrompt", %{"type" => "preset", "preset" => "claude_code", "append" => prompt})
+    end
   end
 
   @impl Jido.Harness.Adapter
