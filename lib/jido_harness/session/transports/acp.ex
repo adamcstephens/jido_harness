@@ -2,7 +2,7 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
   @moduledoc false
   use GenServer, restart: :temporary
 
-  alias Arbor.ACP.Client
+  alias Arbor.ACP.{Capabilities, Client}
   alias Jido.Harness.{ApprovalResponse, Error, Event, ID, TurnRequest}
   alias Jido.Harness.SessionAdapters.ACP.{ArborACPHandler, ArborACPTransport}
   alias Jido.Harness.SessionAdapters.ACP.ArborACPTransport.Bridge
@@ -471,6 +471,8 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
     end
   end
 
+  defp record_session_configuration(_state, _provider_session_id, nil), do: :ok
+
   defp record_session_configuration(state, provider_session_id, result) do
     configuration = Map.drop(result, ["sessionId", "session_id"])
 
@@ -507,7 +509,13 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
         Client.fork_session(client, request.fork_session_id, request.cwd, options)
 
       is_binary(request.provider_session_id) ->
-        Client.load_session(client, request.provider_session_id, request.cwd, options)
+        with {:ok, capabilities} <- Client.agent_capabilities(client) do
+          if Capabilities.supported?(capabilities, :session_resume) do
+            Client.resume_session(client, request.provider_session_id, request.cwd, options)
+          else
+            Client.load_session(client, request.provider_session_id, request.cwd, options)
+          end
+        end
 
       true ->
         Client.new_session(client, request.cwd, options)

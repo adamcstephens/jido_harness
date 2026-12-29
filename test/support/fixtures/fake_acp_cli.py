@@ -33,6 +33,8 @@ def send(value, fragmented=False):
 
 def session_capabilities():
     capabilities = {"close": {}}
+    if "HARNESS_FIXTURE_RESUME" in os.environ:
+        capabilities["resume"] = {}
     if os.environ.get("HARNESS_FIXTURE_NO_FORK") != "1":
         capabilities["fork"] = {}
     return capabilities
@@ -108,7 +110,7 @@ for line in sys.stdin:
     method = message.get("method")
     request_id = message.get("id")
 
-    if method in ["session/new", "session/load"] and "HARNESS_FIXTURE_OPEN_LOG" in os.environ:
+    if method in ["session/new", "session/load", "session/resume"] and "HARNESS_FIXTURE_OPEN_LOG" in os.environ:
         with open(os.environ["HARNESS_FIXTURE_OPEN_LOG"], "w") as record:
             json.dump({**message, "argv": sys.argv[1:]}, record)
 
@@ -184,7 +186,14 @@ for line in sys.stdin:
     elif method == "session/fork":
         session_id = "fork-of-" + message.get("params", {}).get("sessionId", "")
         send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": session_id}})
+    elif method == "session/resume":
+        session_id = message["params"]["sessionId"]
+        if os.environ.get("HARNESS_FIXTURE_RESUME") == "error":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "session missing"}})
+        else:
+            send({"jsonrpc": "2.0", "id": request_id, "result": None})
     elif method == "session/load":
+        assert "HARNESS_FIXTURE_RESUME" not in os.environ
         session_id = message.get("params", {}).get("sessionId", session_id)
         send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": session_id}})
     elif method == "session/prompt":

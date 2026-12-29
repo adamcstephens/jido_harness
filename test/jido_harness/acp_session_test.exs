@@ -132,7 +132,27 @@ defmodule Jido.Harness.ACPSessionTest do
              Jido.Harness.Session.await(session_id, turn_id, 2_000)
   end
 
-  test "Claude sends only admitted SDK options alongside selected MCP servers on new and load", %{journal_dir: dir} do
+  test "an advertised resume failure does not retry with load", %{journal_dir: dir} do
+    log = Path.join(dir, "failed-resume")
+    env = %{"HARNESS_FIXTURE_OPEN_LOG" => log, "HARNESS_FIXTURE_RESUME" => "error"}
+    assert {:ok, id} = Session.start(:kimi, provider_session_id: "missing", env: env)
+    assert {:ok, %{state: :failed}} = await_state(id, :failed)
+    assert %{"method" => "session/resume"} = Jason.decode!(File.read!(log))
+  end
+
+  test "a null resume result keeps the requested session and accepts a prompt", %{journal_dir: dir} do
+    log = Path.join(dir, "resume")
+    env = %{"HARNESS_FIXTURE_OPEN_LOG" => log, "HARNESS_FIXTURE_RESUME" => "ok"}
+    assert {:ok, id} = Session.start(:kimi, provider_session_id: "saved", env: env)
+    assert {:ok, %{provider_session_id: "saved"}} = await_ready(id)
+    assert %{"method" => "session/resume"} = Jason.decode!(File.read!(log))
+    assert {:ok, turn} = Session.send_message(id, "resumed")
+    assert {:ok, %{status: :completed, text: "fixture-ok"}} = Session.await(id, turn, 2_000)
+  end
+
+  test "Claude sends only admitted SDK options alongside selected MCP servers on new, load and resume", %{
+    journal_dir: dir
+  } do
     server = %{
       "type" => "http",
       "name" => "selected",
@@ -140,13 +160,16 @@ defmodule Jido.Harness.ACPSessionTest do
       "headers" => [%{"name" => "Authorization", "value" => "Bearer fixture-secret"}]
     }
 
-    for {method, token} <- [{"session/new", nil}, {"session/load", "saved"}] do
+    for {method, token} <- [{"session/new", nil}, {"session/load", "saved"}, {"session/resume", "saved"}] do
       log = Path.join(dir, Path.basename(method))
+      env = %{"HARNESS_FIXTURE_OPEN_LOG" => log}
+      env = if method == "session/load", do: env, else: Map.put(env, "HARNESS_FIXTURE_RESUME", "ok")
 
       assert {:ok, id} =
                Session.start(:claude,
                  provider_session_id: token,
-                 env: %{"HARNESS_FIXTURE_OPEN_LOG" => log},
+                 cwd: dir,
+                 env: env,
                  mcp_config: [server],
                  metadata: %{"private" => "not-for-acp"},
                  provider_options: %{
@@ -159,6 +182,7 @@ defmodule Jido.Harness.ACPSessionTest do
       assert {:ok, _} = await_ready(id)
       assert %{"method" => ^method, "params" => params} = Jason.decode!(File.read!(log))
       assert params["sessionId"] == token
+      assert params["cwd"] == dir
       assert params["mcpServers"] == [server]
 
       assert params["_meta"] == %{
