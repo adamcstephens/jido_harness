@@ -61,6 +61,7 @@ defmodule Jido.Harness.Event do
               turn_id: Zoi.string() |> Zoi.nullish(),
               request_id: Zoi.string() |> Zoi.nullish(),
               sequence: Zoi.integer() |> Zoi.default(0),
+              load_replay: Zoi.boolean() |> Zoi.default(false),
               timestamp: Zoi.string(),
               payload: Zoi.map(Zoi.string(), Zoi.any()) |> Zoi.default(%{}),
               raw: Zoi.any() |> Zoi.nullish()

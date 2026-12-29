@@ -130,6 +130,7 @@ defmodule Jido.Harness.Session.EventStore do
       turn_id: record["turn_id"],
       request_id: record["request_id"],
       sequence: record["sequence"],
+      load_replay: Map.get(record, "load_replay", false),
       timestamp: record["timestamp"],
       payload: record["payload"] || %{},
       raw: nil

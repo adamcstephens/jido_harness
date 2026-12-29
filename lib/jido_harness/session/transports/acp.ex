@@ -225,6 +225,7 @@ defmodule Jido.Harness.SessionAdapters.ACPTransport do
         | provider: state.provider,
           provider_session_id: provider_session_id,
           turn_id: event.turn_id || turn_id,
+          load_replay: message[:load_replay] == true,
           raw: message
       }
 
