@@ -132,6 +132,25 @@ defmodule Jido.Harness.ACPSessionTest do
              Jido.Harness.Session.await(session_id, turn_id, 2_000)
   end
 
+  test "only updates before the load response are replay, even with identical live plans" do
+    for {token, expected} <- [{"saved", List.duplicate(true, 25) ++ [false]}, {nil, [false]}] do
+      env = %{"HARNESS_FIXTURE_LOAD_PLANS" => "25"}
+      assert {:ok, id} = Session.start(:kimi, %{provider_session_id: token, env: env})
+      assert {:ok, _} = await_ready(id)
+      assert {:ok, turn} = Session.send_message(id, "fixture")
+      assert {:ok, _} = Session.await(id, turn, 2_000)
+      assert {:ok, events} = Session.replay(id, limit: 100)
+      assert for(event <- events, event.type == :plan_updated, do: event.load_replay) == expected
+      assert :ok = Session.close(id)
+    end
+  end
+
+  test "a failed load after replaying updates fails the session" do
+    env = %{"HARNESS_FIXTURE_LOAD_PLANS" => "2", "HARNESS_FIXTURE_LOAD_ERROR" => "1"}
+    assert {:ok, id} = Session.start(:kimi, %{provider_session_id: "saved", env: env})
+    assert {:ok, %{state: :failed}} = await_state(id, :failed)
+  end
+
   test "Claude sends only admitted SDK options alongside selected MCP servers on new and load", %{journal_dir: dir} do
     server = %{
       "type" => "http",

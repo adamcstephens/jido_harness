@@ -147,6 +147,7 @@ defmodule Jido.Harness.SessionAdapters.ACP.ArborACPTransport.Bridge do
          secrets: secrets,
          redaction: Redaction.prepare(secrets),
          initialized?: false,
+         load_id: nil,
          extension_requests: %{},
          next_extension_id: 1
        }, {:continue, :start_reader}}
@@ -180,7 +181,15 @@ defmodule Jido.Harness.SessionAdapters.ACP.ArborACPTransport.Bridge do
   end
 
   def handle_call({:send, message}, _from, %{status: :open} = state) do
-    {:reply, state.process_manager.send_input(state.process_id, message <> "\n"), state}
+    result = state.process_manager.send_input(state.process_id, message <> "\n")
+
+    with :ok <- result,
+         true <- String.contains?(message, "session/load"),
+         {:ok, %{"method" => "session/load", "id" => id}} <- Jason.decode(message) do
+      {:reply, :ok, %{state | load_id: id}}
+    else
+      _other -> {:reply, result, state}
+    end
   end
 
   def handle_call({:send, _message}, _from, state), do: {:reply, {:error, :closed}, state}
@@ -351,9 +360,24 @@ defmodule Jido.Harness.SessionAdapters.ACP.ArborACPTransport.Bridge do
     end
   end
 
-  # Only a frame that can be one of ours is decoded: frames carry whole files
-  # and images, and the client decodes them again anyway.
-  defp inspect_frame(frame, state) do
+  # The update handler runs asynchronously. Mark the decoded envelope here, in
+  # frame order, with an atom key that cannot come from the provider's JSON.
+  defp inspect_frame(frame, %{load_id: id} = state) when not is_nil(id) do
+    case Jason.decode(frame) do
+      {:ok, %{"method" => "session/update"} = message} ->
+        {[Map.put(message, :load_replay, true)], state}
+
+      {:ok, %{"id" => ^id} = message} when is_map_key(message, "result") or is_map_key(message, "error") ->
+        {[frame], %{state | load_id: nil}}
+
+      _other ->
+        inspect_extension(frame, state)
+    end
+  end
+
+  defp inspect_frame(frame, state), do: inspect_extension(frame, state)
+
+  defp inspect_extension(frame, state) do
     cond do
       :binary.match(frame, @extension_id_prefix) != :nomatch -> take_extension_response(frame, state)
       not state.initialized? and :binary.match(frame, "protocolVersion") != :nomatch -> note_initialize(frame, state)
@@ -417,6 +441,7 @@ defmodule Jido.Harness.SessionAdapters.ACP.ArborACPTransport.Bridge do
     end
   end
 
+  defp frame_cost(frame) when is_map(frame), do: :erlang.external_size(frame) + 64
   defp frame_cost(frame), do: byte_size(frame) + 64
 
   defp record_lifecycle(state, event) do

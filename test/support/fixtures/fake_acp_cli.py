@@ -31,6 +31,14 @@ def send(value, fragmented=False):
     sys.stdout.flush()
 
 
+def send_plan():
+    send({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": session_id, "update": {"sessionUpdate": "plan", "entries": []}},
+    })
+
+
 def session_capabilities():
     capabilities = {"close": {}}
     if os.environ.get("HARNESS_FIXTURE_NO_FORK") != "1":
@@ -181,12 +189,21 @@ for line in sys.stdin:
                     "options": [{"value": "fixture-effective-model", "name": "Fixture model"}],
                 }]
             send({"jsonrpc": "2.0", "id": request_id, "result": result})
+            if "HARNESS_FIXTURE_LOAD_PLANS" in os.environ:
+                send_plan()
     elif method == "session/fork":
         session_id = "fork-of-" + message.get("params", {}).get("sessionId", "")
         send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": session_id}})
     elif method == "session/load":
         session_id = message.get("params", {}).get("sessionId", session_id)
-        send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": session_id}})
+        for _ in range(int(os.environ.get("HARNESS_FIXTURE_LOAD_PLANS", "0"))):
+            send_plan()
+        if os.environ.get("HARNESS_FIXTURE_LOAD_ERROR") == "1":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "load failed"}})
+        else:
+            send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": session_id}})
+            if "HARNESS_FIXTURE_LOAD_PLANS" in os.environ:
+                send_plan()
     elif method == "session/prompt":
         text = " ".join(
             block.get("text", "")
