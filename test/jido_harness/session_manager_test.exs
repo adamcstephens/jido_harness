@@ -3,6 +3,8 @@ defmodule Jido.Harness.SessionManagerTest do
 
   import Jido.Harness.TestHelpers
 
+  alias Jido.Harness.{Event, Session}
+
   setup context do
     journal_dir = Path.join(System.tmp_dir!(), "jido-harness-session-test-#{System.unique_integer([:positive])}")
     configure_test_provider(Map.put(context, :journal_dir, journal_dir))
@@ -157,6 +159,52 @@ defmodule Jido.Harness.SessionManagerTest do
     Process.sleep(10)
     assert {:ok, events} = Jido.Harness.Session.replay(session_id, limit: 1_000)
     assert Enum.count(events, &(&1.type == :turn_completed and &1.turn_id == turn_id)) == 1
+  end
+
+  test "streams stale content under its original turn without affecting either result" do
+    assert {:ok, session_id} = Session.start(:test, %{turn_idle_timeout_ms: 30_000})
+    assert {:ok, _info} = await_idle(session_id)
+    assert {:ok, old_turn} = Session.send_message(session_id, "first")
+    assert {:ok, old_result} = Session.await(session_id, old_turn, 5_000)
+    assert {:ok, active_turn} = Session.send_message(session_id, "wait")
+    assert {:ok, %{output_cursor: cursor}} = Session.info(session_id)
+    assert {:ok, stream} = Session.stream(session_id, cursor: cursor)
+
+    [{worker, _value}] = Registry.lookup(Jido.Harness.SessionRegistry, session_id)
+    %{turn_idle_token: idle_token} = :sys.get_state(worker)
+    assert is_reference(idle_token)
+
+    types = [:output_text_delta, :output_text_final, :thinking_delta, :tool_call, :tool_result, :usage, :provider_event]
+
+    for type <- types do
+      event =
+        Event.new!(
+          type: type,
+          provider: :test,
+          provider_session_id: "old-provider-session",
+          turn_id: old_turn,
+          payload: %{"text" => "late"}
+        )
+
+      send(worker, {:session_adapter_event, event})
+    end
+
+    assert %{turn_idle_token: ^idle_token} = :sys.get_state(worker)
+    assert {:ok, %{state: :running, active_turn_id: ^active_turn}} = Session.info(session_id)
+    assert {:error, :timeout} = Session.await(session_id, active_turn, 0)
+    assert {:ok, ^old_result} = Session.await(session_id, old_turn, 0)
+    assert :ok = Session.interrupt(session_id, active_turn)
+    assert {:ok, result} = Session.await(session_id, active_turn, 5_000)
+    assert :ok = Session.close(session_id)
+
+    delivered = Enum.filter(stream, &(&1.turn_id == old_turn))
+    assert Enum.map(delivered, & &1.type) == types
+    assert Enum.all?(delivered, &(&1.payload == %{"text" => "late"}))
+    assert result.status == :interrupted
+    assert result.text == ""
+    assert result.usage == %{}
+    assert result.provider_session_id == old_result.provider_session_id
+    assert Enum.all?(result.events, &(&1.turn_id == active_turn))
   end
 
   test "closing an active session terminates active and queued turns without idle churn" do
