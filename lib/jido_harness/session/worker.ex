@@ -18,6 +18,8 @@ defmodule Jido.Harness.SessionWorker do
 
   import EventStore, only: [append: 2, append_queue_changed: 1]
 
+  @stale_content_types ~w(output_text_delta output_text_final thinking_delta tool_call tool_result usage provider_event)a
+
   def start_link({id, provider, request, adapter, acp_agent, config, owner}) do
     GenServer.start_link(
       __MODULE__,
@@ -319,6 +321,9 @@ defmodule Jido.Harness.SessionWorker do
       Event.session_terminal?(event) ->
         {:noreply, Lifecycle.terminate_session(state, event.type, event.payload)}
 
+      stale_content_event?(state, event) ->
+        {:noreply, append(state, event)}
+
       true ->
         event = EventStore.normalize_adapter_event(event, state)
         state = if event.provider_session_id, do: %{state | provider_session_id: event.provider_session_id}, else: state
@@ -474,6 +479,9 @@ defmodule Jido.Harness.SessionWorker do
   rescue
     _ -> :ok
   end
+
+  defp stale_content_event?(state, event),
+    do: event.type in @stale_content_types and stale_turn_event?(state, event)
 
   defp stale_turn_event?(_state, %Event{turn_id: nil}), do: false
   defp stale_turn_event?(state, %Event{turn_id: turn_id}), do: is_nil(state.active) or state.active.id != turn_id
